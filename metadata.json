@@ -1,0 +1,6 @@
+{
+  "name": "Sistema de Controle Financeiro Profissional",
+  "description": "Sistema completo de gestão financeira com controle diário, semanal, mensal, trimestral, semestral e anual, relatórios avançados, importação de planilhas e backups.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
