@@ -1,7 +1,0 @@
-@import "tailwindcss";
-
-@layer base {
-  body {
-    @apply antialiased font-sans selection:bg-emerald-500 selection:text-white;
-  }
-}

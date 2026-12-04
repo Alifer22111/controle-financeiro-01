@@ -2,13 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   formatCurrencyBRL,
-  formatNumberBRL,
   parseCurrencyInput,
   evaluateTransactionImpact,
   calculateFinancialSummary,
   calculatePercentageChange,
-  FinancialTransactionItem,
-} from './financialCalculations.ts';
+  normalizeDateToISO,
+  isDuplicateTransaction,
+  FinancialTransaction,
+} from './finance.ts';
 
 test('formatCurrencyBRL formats Brazilian Real correctly', () => {
   const result = formatCurrencyBRL(1234.56);
@@ -24,7 +25,7 @@ test('parseCurrencyInput handles various string inputs safely', () => {
 });
 
 test('evaluateTransactionImpact handles PAGO, PENDENTE, and CANCELADO', () => {
-  const paidTx: FinancialTransactionItem = {
+  const paidTx: FinancialTransaction = {
     id: 1,
     uniqueCode: 'LAN-01',
     date: '2026-03-01',
@@ -39,20 +40,12 @@ test('evaluateTransactionImpact handles PAGO, PENDENTE, and CANCELADO', () => {
   assert.equal(resPaid.pendingAmount, 0);
   assert.equal(resPaid.cancelledAmount, 0);
 
-  const pendingTx: FinancialTransactionItem = {
-    ...paidTx,
-    id: 2,
-    status: 'PENDENTE',
-  };
+  const pendingTx: FinancialTransaction = { ...paidTx, id: 2, status: 'PENDENTE' };
   const resPending = evaluateTransactionImpact(pendingTx);
   assert.equal(resPending.realizedAmount, 0);
   assert.equal(resPending.pendingAmount, 1000);
 
-  const cancelledTx: FinancialTransactionItem = {
-    ...paidTx,
-    id: 3,
-    status: 'CANCELADO',
-  };
+  const cancelledTx: FinancialTransaction = { ...paidTx, id: 3, status: 'CANCELADO' };
   const resCancelled = evaluateTransactionImpact(cancelledTx);
   assert.equal(resCancelled.realizedAmount, 0);
   assert.equal(resCancelled.pendingAmount, 0);
@@ -60,7 +53,7 @@ test('evaluateTransactionImpact handles PAGO, PENDENTE, and CANCELADO', () => {
 });
 
 test('evaluateTransactionImpact handles PARCIALMENTE_PAGO correctly', () => {
-  const partialTx: FinancialTransactionItem = {
+  const partialTx: FinancialTransaction = {
     id: 4,
     uniqueCode: 'LAN-04',
     date: '2026-03-05',
@@ -81,7 +74,7 @@ test('evaluateTransactionImpact handles PARCIALMENTE_PAGO correctly', () => {
 });
 
 test('calculateFinancialSummary calculates realized net result and projected balance', () => {
-  const items: FinancialTransactionItem[] = [
+  const items: FinancialTransaction[] = [
     {
       id: 1,
       uniqueCode: 'LAN-1',
@@ -135,26 +128,37 @@ test('calculateFinancialSummary calculates realized net result and projected bal
   ];
 
   const summary = calculateFinancialSummary(items);
-  // Realized income = 5000
   assert.equal(summary.receitaRealizada, 5000);
-  // Pending income = 2000
   assert.equal(summary.receitaPendente, 2000);
-  // Realized expense = 1500
   assert.equal(summary.despesaRealizada, 1500);
-  // Pending expense = 500
   assert.equal(summary.despesaPendente, 500);
-  // Net result = 5000 - 1500 = 3500
   assert.equal(summary.resultadoLiquido, 3500);
-  // Projected balance = (5000 + 2000) - (1500 + 500) = 7000 - 2000 = 5000
   assert.equal(summary.saldoProjetado, 5000);
-  // Cancelled total = 10000
   assert.equal(summary.totalCancelado, 10000);
-  // Lançamentos count = 5
   assert.equal(summary.totalLançamentos, 5);
 });
 
-test('calculatePercentageChange computes positive and negative growth', () => {
+test('calculatePercentageChange and date/duplicate helpers work correctly', () => {
   assert.equal(calculatePercentageChange(120, 100), 20);
   assert.equal(calculatePercentageChange(80, 100), -20);
   assert.equal(calculatePercentageChange(100, 0), 100);
+  assert.equal(normalizeDateToISO('15/11/2026'), '2026-11-15');
+  assert.equal(
+    isDuplicateTransaction(
+      { date: '2026-03-01', amount: 5000, type: 'receita', description: 'Cliente A' },
+      [
+        {
+          id: 1,
+          uniqueCode: 'LAN-1',
+          date: '2026-03-01',
+          description: 'Cliente A',
+          categoryName: 'Serviço',
+          type: 'receita',
+          amount: 5000,
+          status: 'PAGO',
+        },
+      ]
+    ),
+    true
+  );
 });

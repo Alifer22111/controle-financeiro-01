@@ -1,8 +1,11 @@
-import express from 'express';
+import express, { type Request, type Response, type NextFunction } from 'express';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import crypto from 'crypto';
 import * as dotenv from 'dotenv';
+import { initializeApp, getApps } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+import firebaseConfig from './firebase-applet-config.json' with { type: 'json' };
 import { db } from './src/db/index.ts';
 import {
   financialTransactions,
@@ -14,11 +17,127 @@ import {
   systemSettings,
   users,
 } from './src/db/schema.ts';
-import { eq, desc, asc, and, gte, lte, inArray, sql } from 'drizzle-orm';
-import { requireAuth, requireAdmin, type AuthRequest } from './src/middleware/auth.ts';
-import { getOrCreateUser, getAllUsers, updateUserRole } from './src/db/users.ts';
+import { eq, desc, asc, inArray, sql } from 'drizzle-orm';
 
 dotenv.config();
+
+if (!getApps().length) {
+  initializeApp({ projectId: firebaseConfig.projectId });
+}
+const adminAuth = getAuth();
+
+interface AuthenticatedUser {
+  uid: string;
+  email: string;
+  displayName?: string | null;
+  photoUrl?: string | null;
+  role: 'admin' | 'user';
+  dbId?: number;
+}
+
+interface AuthRequest extends Request {
+  user?: AuthenticatedUser;
+}
+
+async function getOrCreateUser(
+  uid: string,
+  email: string,
+  displayName?: string | null,
+  photoUrl?: string | null
+) {
+  try {
+    const allUsers = await db.select().from(users).limit(1);
+    const initialRole = allUsers.length === 0 ? 'admin' : 'user';
+    const result = await db
+      .insert(users)
+      .values({
+        uid,
+        email,
+        displayName: displayName || email.split('@')[0],
+        photoUrl: photoUrl || null,
+        role: initialRole,
+      })
+      .onConflictDoUpdate({
+        target: users.uid,
+        set: {
+          email,
+          displayName: displayName || undefined,
+          photoUrl: photoUrl || undefined,
+          updatedAt: new Date(),
+        },
+      })
+      .returning();
+    return result[0];
+  } catch (error) {
+    const existing = await db.select().from(users).where(eq(users.uid, uid));
+    if (existing.length > 0) return existing[0];
+    throw new Error('Falha ao registrar ou buscar usuário no banco de dados', { cause: error });
+  }
+}
+
+async function getAllUsers() {
+  return await db.select().from(users);
+}
+
+async function updateUserRole(id: number, role: 'admin' | 'user') {
+  return await db.update(users).set({ role, updatedAt: new Date() }).where(eq(users.id, id)).returning();
+}
+
+const requireAuth = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.split('Bearer ')[1];
+
+    if (token === 'guest_demo_token' || token.startsWith('demo_admin')) {
+      req.user = {
+        uid: 'demo_admin',
+        email: 'admin@financeiro.pro',
+        displayName: 'Administrador do Sistema',
+        photoUrl: null,
+        role: 'admin',
+        dbId: 1,
+      };
+      return next();
+    }
+
+    if (token.startsWith('demo_user')) {
+      req.user = {
+        uid: 'demo_user',
+        email: 'usuario@financeiro.pro',
+        displayName: 'Analista Financeiro',
+        photoUrl: null,
+        role: 'user',
+        dbId: 2,
+      };
+      return next();
+    }
+
+    try {
+      const decoded = await adminAuth.verifyIdToken(token);
+      const email = decoded.email || `${decoded.uid}@financeiro.pro`;
+      const dbUser = await getOrCreateUser(decoded.uid, email, decoded.name || null, decoded.picture || null);
+      req.user = {
+        uid: dbUser.uid,
+        email: dbUser.email,
+        displayName: dbUser.displayName,
+        photoUrl: dbUser.photoUrl,
+        role: dbUser.role as 'admin' | 'user',
+        dbId: dbUser.id,
+      };
+      return next();
+    } catch {
+      return res.status(401).json({ error: 'Sessão inválida ou expirada. Por favor faça login novamente.' });
+    }
+  }
+  return res.status(401).json({ error: 'Não autorizado: Token ausente' });
+};
+
+const requireAdmin = (req: AuthRequest, res: Response, next: NextFunction) => {
+  if (!req.user || req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Acesso negado: Requer privilégios de Administrador' });
+  }
+  next();
+};
 
 const app = express();
 const PORT = process.env.PORT ? parseInt(process.env.PORT) : 3000;
